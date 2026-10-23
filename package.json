@@ -1,0 +1,54 @@
+{
+  "name": "medusa-auth-zitadel",
+  "version": "1.0.0",
+  "description": "Zitadel (OIDC) authentication provider for Medusa v2",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mikolajbrzostowski/medusa-auth-zitadel.git"
+  },
+  "main": "dist/index.js",
+  "module": "dist/index.mjs",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "keywords": [
+    "medusa",
+    "medusa-v2",
+    "medusa-plugin",
+    "medusa-plugin-integration",
+    "auth",
+    "authentication",
+    "zitadel",
+    "oidc",
+    "oauth2"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run build"
+  },
+  "peerDependencies": {
+    "@medusajs/framework": "^2.0.0"
+  },
+  "dependencies": {
+    "jsonwebtoken": "^9.0.3",
+    "jwks-rsa": "^4.1.0"
+  },
+  "devDependencies": {
+    "@medusajs/framework": "^2.22.0",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^24.19.2",
+    "tsup": "^9.0.0",
+    "typescript": "^5.9.3"
+  }
+}
