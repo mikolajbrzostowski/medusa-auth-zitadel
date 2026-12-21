@@ -72,23 +72,25 @@ The `id` (`zitadel`) is the value used in authentication route paths.
 
 ### Options
 
-| Option | Type | Required | Default | Description |
-|---|---|---|---|---|
-| `issuer` | `string` | Yes | — | Zitadel issuer URL, e.g. `https://myinstance.zitadel.cloud`. Trailing slashes are normalised. |
-| `clientId` | `string` | Yes | — | OIDC client ID of the Zitadel application. |
-| `clientSecret` | `string` | Yes | — | OIDC client secret of the Zitadel application. |
-| `callbackUrl` | `string` | Yes | — | URL Zitadel redirects to after authentication. Can be overridden per request with a `callback_url` body parameter. |
-| `scope` | `string` | No | `openid profile email` | Scopes requested from Zitadel. |
-| `clientAuthMethod` | `"client_secret_basic" \| "client_secret_post"` | No | `client_secret_basic` | How the client authenticates at the token endpoint. Must match the Zitadel application's authentication method. |
+| Option                 | Type                                            | Required | Default                | Description                                                                                                                                                                |
+| ---------------------- | ----------------------------------------------- | -------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `issuer`               | `string`                                        | Yes      | —                      | Zitadel issuer URL, e.g. `https://myinstance.zitadel.cloud`. Trailing slashes are normalised.                                                                              |
+| `clientId`             | `string`                                        | Yes      | —                      | OIDC client ID of the Zitadel application.                                                                                                                                 |
+| `clientSecret`         | `string`                                        | Yes      | —                      | OIDC client secret of the Zitadel application.                                                                                                                             |
+| `callbackUrl`          | `string`                                        | Yes      | —                      | URL Zitadel redirects to after authentication. A per-request `callback_url` body parameter is accepted only if it equals this value or is listed in `allowedCallbackUrls`. |
+| `scope`                | `string`                                        | No       | `openid profile email` | Scopes requested from Zitadel. `openid` is always added.                                                                                                                   |
+| `allowedCallbackUrls`  | `string[]`                                      | No       | `[]`                   | Additional `callback_url` values that may be sent per request (exact match). Every other value is rejected.                                                                |
+| `requireVerifiedEmail` | `boolean`                                       | No       | `false`                | Reject logins whose id_token does not carry `email_verified: true`. Enable this if you link accounts by email.                                                             |
+| `clientAuthMethod`     | `"client_secret_basic" \| "client_secret_post"` | No       | `client_secret_basic`  | How the client authenticates at the token endpoint. Must match the Zitadel application's authentication method.                                                            |
 
 ### Environment variables
 
-| Variable | Maps to |
-|---|---|
-| `ZITADEL_ISSUER` | `issuer` |
-| `ZITADEL_CLIENT_ID` | `clientId` |
+| Variable                | Maps to        |
+| ----------------------- | -------------- |
+| `ZITADEL_ISSUER`        | `issuer`       |
+| `ZITADEL_CLIENT_ID`     | `clientId`     |
 | `ZITADEL_CLIENT_SECRET` | `clientSecret` |
-| `ZITADEL_CALLBACK_URL` | `callbackUrl` |
+| `ZITADEL_CALLBACK_URL`  | `callbackUrl`  |
 
 ### Actor types
 
@@ -124,11 +126,12 @@ curl -X POST http://localhost:9000/auth/customer/zitadel \
 ```
 
 The response contains a `location` property — the Zitadel authorize URL. Redirect the browser to it.
-Omit `callback_url` to use the configured `callbackUrl`.
+Omit `callback_url` to use the configured `callbackUrl`. A `callback_url` that is neither `callbackUrl` nor in
+`allowedCallbackUrls` is rejected.
 
 ```json
 {
-  "location": "https://myinstance.zitadel.cloud/oauth/v2/authorize?client_id=...&redirect_uri=...&response_type=code&scope=openid+profile+email&state=..."
+  "location": "https://myinstance.zitadel.cloud/oauth/v2/authorize?client_id=...&redirect_uri=...&response_type=code&scope=openid+profile+email&state=...&nonce=...&code_challenge=...&code_challenge_method=S256"
 }
 ```
 
@@ -157,52 +160,61 @@ curl -X POST http://localhost:9000/auth/customer/zitadel/callback \
 Use `token` as the `Authorization: Bearer <token>` header for authenticated store or admin requests.
 If the auth identity does not exist yet, the provider creates it on first successful login.
 
-The provider's `state` value (containing the callback URL used as `redirect_uri`) is stored server-side via
-the Auth Module and consumed on callback, which protects the flow against CSRF and session replay.
+## Security
+
+- **State (CSRF):** a random `state` is stored server-side via the Auth Module with a 10-minute TTL and is
+  consumed on callback, so it is single-use.
+- **PKCE (S256)** is always used for the authorization code exchange, and a **nonce** is bound to the
+  id_token and verified on callback.
+- **id_token verification:** signature (against Zitadel's JWKS), `iss`, `aud`, expiry (30 s clock tolerance),
+  and `azp` for multi-audience tokens. Only asymmetric algorithms advertised by discovery are accepted
+  (default `RS256`); `none` and HMAC are never accepted.
+- **Callback URLs** are allow-listed (`callbackUrl` + `allowedCallbackUrls`).
+- **Transport:** `issuer` and `callbackUrl` must be `https` (`http` only for localhost). All outbound requests
+  time out after 10 s.
+- **Errors:** failures during the callback are logged with details and return a generic
+  `Authentication with Zitadel failed` message to the client.
+- The `userinfo` endpoint is not used: identity comes only from the verified id_token.
 
 ## Claim mapping
 
 Zitadel's claims are mapped into Medusa's auth identity as follows.
 
-| Zitadel claim | Medusa field |
-|---|---|
-| `sub` | `entity_id` |
-| `email` | `user_metadata.email` |
-| `email_verified` | `user_metadata.email_verified` |
-| `name` | `user_metadata.name` |
-| `given_name` | `user_metadata.given_name` |
-| `family_name` | `user_metadata.family_name` |
+| Zitadel claim        | Medusa field                       |
+| -------------------- | ---------------------------------- |
+| `sub`                | `entity_id`                        |
+| `email`              | `user_metadata.email`              |
+| `email_verified`     | `user_metadata.email_verified`     |
+| `name`               | `user_metadata.name`               |
+| `given_name`         | `user_metadata.given_name`         |
+| `family_name`        | `user_metadata.family_name`        |
 | `preferred_username` | `user_metadata.preferred_username` |
-| `picture` | `user_metadata.picture` |
-| `locale` | `user_metadata.locale` |
+| `picture`            | `user_metadata.picture`            |
+| `locale`             | `user_metadata.locale`             |
 
 Only claims actually returned by Zitadel are stored.
 
 ## Troubleshooting
 
-| Symptom | Cause / fix |
-|---|---|
-| `Could not fetch Zitadel OIDC discovery document` | `issuer` is wrong or unreachable. It must be the Zitadel base domain, e.g. `https://myinstance.zitadel.cloud` — not the token or authorize endpoint. |
+| Symptom                                                                      | Cause / fix                                                                                                                                                                                                                     |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Could not fetch Zitadel OIDC discovery document`                            | `issuer` is wrong or unreachable. It must be the Zitadel base domain, e.g. `https://myinstance.zitadel.cloud` — not the token or authorize endpoint.                                                                            |
 | `... discovery document issuer "..." does not match configured issuer "..."` | The `issuer` returned by discovery differs from your setting (Zitadel may add or omit a trailing slash, or you are using a different hostname than the one Zitadel self-reports). Use the issuer exactly as Zitadel reports it. |
-| `Could not exchange token with Zitadel: 400` | Usually a redirect-URI mismatch. The `callbackUrl` must exactly match a Redirect URI registered on the Zitadel application, including scheme, host, and path. |
-| `Could not exchange token with Zitadel: 401` | `clientAuthMethod` does not match the Zitadel application's authentication method. Zitadel Web apps default to `client_secret_basic`; if you configured Post, set `clientAuthMethod: "client_secret_post"`. |
-| `Could not verify ... id_token` | The `id_token` audience or issuer did not match. Confirm `clientId` belongs to the Zitadel application you are authenticating against. |
-| `Zitadel does not support registration` | Expected. Zitadel SSO requires users to be provisioned in Zitadel first; there is no registration route. |
-| User can authenticate in Zitadel but gets a Medusa 401 | The actor type is not allowed to use `zitadel`. Check `projectConfig.http.authMethodsPerActor`. |
+| `Authentication with Zitadel failed`                                         | Generic client-facing error. The real cause is in the Medusa server log (`Zitadel callback validation failed: ...`). The causes below show up there.                                                                            |
+| `callback_url is not allowed`                                                | The per-request `callback_url` is not `callbackUrl` or listed in `allowedCallbackUrls`.                                                                                                                                         |
+| `Could not exchange token with Zitadel: 400`                                 | Usually a redirect-URI mismatch. The `callbackUrl` must exactly match a Redirect URI registered on the Zitadel application, including scheme, host, and path.                                                                   |
+| `Could not exchange token with Zitadel: 401`                                 | `clientAuthMethod` does not match the Zitadel application's authentication method. Zitadel Web apps default to `client_secret_basic`; if you configured Post, set `clientAuthMethod: "client_secret_post"`.                     |
+| `jwt audience invalid` / `jwt issuer invalid`                                | The `id_token` audience or issuer did not match. Confirm `clientId` belongs to the Zitadel application you are authenticating against.                                                                                          |
+| `id_token nonce mismatch`                                                    | The id_token was not issued for this login attempt (stale or replayed response). Restart the flow.                                                                                                                              |
+| `Zitadel does not support registration`                                      | Expected. Zitadel SSO requires users to be provisioned in Zitadel first; there is no registration route.                                                                                                                        |
+| User can authenticate in Zitadel but gets a Medusa 401                       | The actor type is not allowed to use `zitadel`. Check `projectConfig.http.authMethodsPerActor`.                                                                                                                                 |
 
-## Publishing
+## Contributing & security
 
-For maintainers, from the repository root:
-
-```bash
-npm login
-npm publish --access public
-```
-
-The `prepublishOnly` script runs the build automatically. After publishing, submit the package to the
-[Medusa Integrations directory](https://medusajs.com/integrations?category=Authentication).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 ## License
 
 MIT
+
 # medusa-auth-zitadel

@@ -13,4 +13,11 @@ export interface ZitadelAuthProviderOptions {
   scope?: string
   /** Token endpoint client authentication method. Default: "client_secret_basic" (Zitadel's default for Web apps). */
   clientAuthMethod?: ZitadelClientAuthMethod
+  /**
+   * Extra callback URLs that may be passed per request as `callback_url`, in addition to `callbackUrl`.
+   * Any other per-request `callback_url` is rejected. Exact string match. Default: none.
+   */
+  allowedCallbackUrls?: string[]
+  /** Reject logins whose id_token does not have `email_verified: true`. Default: false. */
+  requireVerifiedEmail?: boolean
 }
